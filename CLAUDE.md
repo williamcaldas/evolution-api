@@ -124,10 +124,19 @@ src/
 - **MinIO**: Self-hosted S3-compatible storage
 - Media file management and URL generation
 
+### Composition Root & Wiring (read this before adding a feature)
+- **`src/api/server.module.ts` is the manual dependency-injection root.** There is no NestJS/DI container despite the decorator-style config — every service and controller is instantiated by hand here and exported as a module-level singleton (`waMonitor`, `prismaRepository`, `eventManager`, `instanceController`, the per-chatbot `*Controller`s, etc.). A new service/controller is invisible until you construct it here and wire its dependencies.
+- **`waMonitor` (`WAMonitoringService`) is the hub.** Almost every controller receives it; it owns the live per-instance connection objects. `routes` import the singleton controllers from `server.module.ts`.
+- **Bootstrap order (`src/main.ts`):** Sentry instrument → optional `ProviderFiles.onModuleInit()` → `PrismaRepository.onModuleInit()` → express middleware (CORS, 136 MB body limit, compression) → mount the single `router` at `/` → custom error handler + 404 → `eventManager.init(server)` → `server.listen` → `waMonitor.loadInstance()` (restores/reconnects all persisted instances on startup).
+
+### Path Aliases
+Imports use tsconfig `paths` (resolved at runtime via `tsconfig-paths`/`tsup`). Prefer these over relative paths: `@api/*`, `@cache/*`, `@config/*`, `@exceptions`, `@libs/*`, `@utils/*`, `@validate/*`.
+
 ### Database Schema Management
 - Separate schema files: `postgresql-schema.prisma` and `mysql-schema.prisma`
 - Environment variable `DATABASE_PROVIDER` determines active database
 - Migration folders are provider-specific and auto-selected during deployment
+- **`runWithProvider.js` drives every `db:*` script:** it reads `DATABASE_PROVIDER` and substitutes it into the schema/migration paths. `db:deploy` **deletes `prisma/migrations` and copies `prisma/<provider>-migrations` into it** before running `prisma migrate deploy` — never hand-edit `prisma/migrations` directly; edit the provider-specific folder. Set `DATABASE_PROVIDER` before running any db command or it will fail.
 
 ### Authentication & Security
 - **API key-based authentication** via `apikey` header (global or per-instance)
@@ -185,7 +194,7 @@ The project follows comprehensive development standards defined in `.cursor/rule
 - **Performance optimizations** with Redis caching and connection pooling
 
 ### Code Standards
-- **TypeScript strict mode** with full type coverage
+- **TypeScript is NOT in strict mode** — `tsconfig.json` sets `strict: false`, `strictNullChecks: false`, and `noImplicitAny: false`. The `.cursor/rules/` docs that claim "strict mode" describe an aspiration, not the current config. `npm run build` runs `tsc --noEmit` then `tsup`, so type errors still block the build.
 - **JSONSchema7** for input validation (not class-validator)
 - **Conventional Commits** enforced by commitlint
 - **ESLint + Prettier** for code formatting
@@ -201,12 +210,11 @@ The project follows comprehensive development standards defined in `.cursor/rule
 
 ## Testing Approach
 
-Currently, the project has minimal formal testing infrastructure:
+Currently, the project has **no test infrastructure**:
 - **Manual testing** is the primary approach
-- **Integration testing** in development environment
-- **No unit test suite** currently implemented
-- Test files can be placed in `test/` directory as `*.test.ts`
-- Run `npm test` for watch mode development testing
+- The `test/` directory does not exist, and `npm test` (`tsx watch ./test/all.test.ts`) will fail until you create that entry file — there is no jest/vitest runner configured
+- Despite the testing sections in `.cursor/rules/`, no test suite, mocks, or coverage tooling are wired up
+- To add tests, create `test/all.test.ts` (and any `*.test.ts` it imports); pick and add a runner yourself
 
 ### Recommended Testing Strategy
 - Focus on **critical business logic** in services
